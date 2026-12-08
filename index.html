@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>gpsxebus — Hệ Thống Theo Dõi Xe Buýt Thành Phố Đà Nẵng</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="4" y="3" width="16" height="14" rx="3" />
+            <path d="M4 11h16" />
+            <path d="M8 17v2m8-2v2" />
+            <circle cx="8" cy="14" r="1" fill="currentColor" />
+            <circle cx="16" cy="14" r="1" fill="currentColor" />
+          </svg>
+        </div>
+        <div>
+          <h1>gpsxebus <span class="badge-live"><span class="pulse-dot"></span>TRỰC TUYẾN</span></h1>
+          <p class="subtitle">Hệ thống giám sát hành trình xe buýt công cộng TP. Đà Nẵng</p>
+        </div>
+      </div>
+
+      <div class="route-filters" id="routeFilters" aria-label="Bộ lọc tuyến xe buýt">
+        <button class="filter-chip active" data-route="all">Tất cả tuyến (5)</button>
+      </div>
+
+      <div class="topbar-controls">
+        <button id="btnOpenMqtt" class="mqtt-trigger-btn" type="button" title="Cấu hình nhận dữ liệu trực tiếp từ ESP32 / MQTTX">
+          <span class="mqtt-dot" id="mqttDot"></span>
+          <span id="mqttBtnText">ESP32 / MQTT</span>
+        </button>
+        <div class="sim-controls" title="Điều khiển mô phỏng thời gian thực">
+          <button id="btnToggleSim" class="ctrl-btn" type="button" title="Tạm dừng / Tiếp tục">⏸ Tạm dừng</button>
+          <select id="simSpeed" class="ctrl-select" aria-label="Tốc độ mô phỏng">
+            <option value="1">1x Thực tế</option>
+            <option value="2" selected>2x Nhanh</option>
+            <option value="4">4x Tua nhanh</option>
+          </select>
+        </div>
+        <div class="clock-box">
+          <span class="clock-label">Đà Nẵng</span>
+          <strong id="liveClock">--:--:--</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="main-grid">
+      <!-- Real Map Section -->
+      <section class="map-section" aria-label="Bản đồ thực tế các tuyến xe buýt Đà Nẵng">
+        <div id="map"></div>
+
+        <!-- Map Overlay Controls -->
+        <div class="map-overlay-top">
+          <div class="map-style-switch" role="group" aria-label="Chế độ bản đồ">
+            <button class="map-style-btn active" data-style="google" type="button">Bản đồ Đà Nẵng</button>
+            <button class="map-style-btn" data-style="sat" type="button">Vệ tinh</button>
+            <button class="map-style-btn" data-style="dark" type="button">Ban đêm</button>
+          </div>
+          <button id="btnFollowBus" class="follow-btn active" type="button">
+            🎯 Đang bám theo xe
+          </button>
+        </div>
+
+        <!-- Map Route Legend -->
+        <div class="map-legend" id="mapLegend">
+          <div class="legend-title">Chú giải tuyến Đà Nẵng</div>
+          <div class="legend-items" id="legendItems"></div>
+        </div>
+      </section>
+
+      <!-- Telemetry Sidebar -->
+      <aside class="telemetry-panel" aria-label="Thông tin giám sát xe buýt">
+        <!-- Quick Bus Selector -->
+        <div class="bus-selector-card">
+          <div class="section-header">
+            <span>Chọn xe đang hoạt động</span>
+            <span id="fleetCount" class="muted-pill">5 xe trực tuyến</span>
+          </div>
+          <div class="bus-tabs" id="busTabs"></div>
+        </div>
+
+        <!-- Ô 1: VỊ TRÍ & TỐC ĐỘ -->
+        <section class="card card-position-speed" aria-labelledby="card1Title">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <span class="card-icon blue">📍</span>
+              <div>
+                <h2 id="card1Title">Vị trí &amp; Tốc độ</h2>
+                <span class="card-sub">Tín hiệu GPS thời gian thực</span>
+              </div>
+            </div>
+            <span id="busStatusBadge" class="status-pill moving">Đang di chuyển</span>
+          </div>
+
+          <div class="pos-speed-grid">
+            <div class="speed-gauge-box">
+              <svg class="speed-arc" viewBox="0 0 120 74" aria-hidden="true">
+                <path class="arc-bg" d="M 14 64 A 46 46 0 0 1 106 64" />
+                <path id="speedArcFill" class="arc-fill" d="M 14 64 A 46 46 0 0 1 106 64" />
+              </svg>
+              <div class="speed-readout">
+                <span id="speedValue" class="speed-num">0</span>
+                <span class="speed-unit">km/h</span>
+              </div>
+              <div class="speed-meta">Giới hạn nội đô: 50 km/h</div>
+            </div>
+
+            <div class="position-details">
+              <div class="info-row">
+                <span class="info-label">Vị trí hiện tại</span>
+                <strong id="currentAddress" class="info-value highlight-addr">Đang định vị...</strong>
+              </div>
+              <div class="info-row">
+                <span class="info-label">Tọa độ GPS</span>
+                <code id="gpsCoords" class="coord-code">16.054400, 108.202200</code>
+              </div>
+              <div class="info-row split">
+                <div>
+                  <span class="info-label">Hướng di chuyển</span>
+                  <strong id="headingValue" class="info-value">--</strong>
+                </div>
+                <div>
+                  <span class="info-label">Lượt chạy</span>
+                  <strong id="tripDirection" class="info-value">Lượt đi</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Ô 2: THÔNG TIN XE & TÀI XẾ -->
+        <section class="card card-vehicle-driver" aria-labelledby="card2Title">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <span class="card-icon amber">🚌</span>
+              <div>
+                <h2 id="card2Title">Thông tin xe &amp; Tài xế</h2>
+                <span class="card-sub" id="routeNameSub">Tuyến xe buýt trợ giá</span>
+              </div>
+            </div>
+            <span id="routeBadgeLarge" class="route-pill">05</span>
+          </div>
+
+          <div class="vehicle-driver-body">
+            <div class="driver-photo-wrap">
+              <img id="driverPhoto" src="assets/drivers/driver-1.jpg" alt="Ảnh tài xế" class="driver-photo" />
+              <span class="driver-verified" title="Tài xế đã xác thực ca trực">✓</span>
+            </div>
+
+            <div class="vehicle-specs">
+              <div class="spec-grid">
+                <div class="spec-item">
+                  <span class="info-label">Biển số xe</span>
+                  <div id="licensePlate" class="license-plate">43B-028.45</div>
+                </div>
+                <div class="spec-item">
+                  <span class="info-label">Màu xe</span>
+                  <div class="color-display">
+                    <span id="vehicleColorSwatch" class="color-swatch"></span>
+                    <strong id="vehicleColorName" class="info-value">Vàng - Xanh</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div class="driver-info-box">
+                <div>
+                  <span class="info-label">Tên tài xế</span>
+                  <strong id="driverName" class="driver-name">Nguyễn Văn Hùng</strong>
+                </div>
+                <div class="driver-meta">
+                  <span id="driverCode" class="muted-tag">Mã TX: DN-104</span>
+                  <span id="vehicleType" class="muted-tag">Xe 40 chỗ</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Ô 3: THỜI GIAN DỰ KIẾN ĐẾN TRẠM DỪNG TIẾP THEO -->
+        <section class="card card-eta" aria-labelledby="card3Title">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <span class="card-icon emerald">⏱️</span>
+              <div>
+                <h2 id="card3Title">Dự kiến đến trạm tiếp theo</h2>
+                <span class="card-sub">Ước tính theo tốc độ &amp; quãng đường</span>
+              </div>
+            </div>
+            <span id="stopProgressLabel" class="muted-pill">Trạm 1 / 10</span>
+          </div>
+
+          <div class="eta-hero">
+            <div class="eta-next-stop">
+              <span class="info-label">Trạm dừng tiếp theo</span>
+              <strong id="nextStopName" class="next-stop-title">--</strong>
+              <span id="nextStopStreet" class="next-stop-sub">--</span>
+            </div>
+            <div class="eta-countdown-box">
+              <span class="eta-label">Thời gian dự kiến</span>
+              <strong id="etaCountdown" class="eta-time">-- phút -- giây</strong>
+              <span id="etaDistance" class="eta-dist">Cách -- m</span>
+            </div>
+          </div>
+
+          <div class="segment-progress-wrap">
+            <div class="segment-labels">
+              <span id="prevStopLabel">Từ: --</span>
+              <span id="segmentPercentLabel">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="segmentProgressBar" class="progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="upcoming-stops">
+            <div class="upcoming-title">Các trạm sắp tới</div>
+            <ul id="upcomingStopsList" class="upcoming-list"></ul>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Modal Cấu hình ESP32 / MQTT (WebSocket) -->
+  <div id="mqttModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mqttModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="mqttModalTitle">Kết nối ESP32 qua MQTT / MQTTX</h3>
+          <p class="modal-sub">Nhận trực tiếp tọa độ GPS, tốc độ và thông tin xe từ ESP32 thông qua MQTT WebSocket</p>
+        </div>
+        <button id="btnCloseMqtt" class="modal-close" type="button" aria-label="Đóng">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="mqtt-status-bar">
+          <div>
+            <span class="info-label">Trạng thái Broker</span>
+            <strong id="mqttConnStatus" class="mqtt-status-text">Chưa kết nối</strong>
+          </div>
+          <div class="mqtt-presets">
+            <button class="preset-btn" type="button" data-url="wss://broker.emqx.io:8084/mqtt">EMQX WSS</button>
+            <button class="preset-btn" type="button" data-url="wss://broker.hivemq.com:8884/mqtt">HiveMQ WSS</button>
+            <button class="preset-btn" type="button" data-url="ws://localhost:8083/mqtt">Local WS</button>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <label class="form-field full">
+            <span>WebSocket Broker URL (cho trình duyệt web)</span>
+            <input id="mqttBrokerUrl" type="text" value="wss://broker.emqx.io:8084/mqtt" />
+          </label>
+          <label class="form-field">
+            <span>Topic lắng nghe (Subscribe)</span>
+            <input id="mqttTopic" type="text" value="danabus/telemetry/#" />
+          </label>
+          <label class="form-field">
+            <span>Topic gửi từ ESP32 / Test</span>
+            <input id="mqttPubTopic" type="text" value="danabus/telemetry/bus-05" />
+          </label>
+          <label class="form-field">
+            <span>Username (tùy chọn)</span>
+            <input id="mqttUsername" type="text" placeholder="Để trống nếu dùng public broker" />
+          </label>
+          <label class="form-field">
+            <span>Password (tùy chọn)</span>
+            <input id="mqttPassword" type="password" placeholder="••••••••" />
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btnMqttConnect" class="btn-primary" type="button">Kết nối MQTT</button>
+          <button id="btnMqttDisconnect" class="btn-secondary" type="button" disabled>Ngắt kết nối</button>
+          <button id="btnMqttTest" class="btn-emerald" type="button" disabled>Gửi gói tin Test (Cầu Rồng)</button>
+        </div>
+
+        <div class="mqtt-guide-box">
+          <div class="guide-title">Thông số cấu hình trên ESP32 &amp; MQTTX</div>
+          <div class="guide-grid">
+            <div><span class="info-label">Broker ESP32 (TCP):</span> <code>broker.emqx.io:1883</code></div>
+            <div><span class="info-label">MQTTX WebSocket:</span> <code>wss://broker.emqx.io:8084/mqtt</code></div>
+          </div>
+          <pre class="json-sample">{"busId":"bus-05","routeId":"05","lat":16.06105,"lng":108.22385,"speed":38.5,"heading":92,"plate":"43B-028.45","driverName":"Nguyễn Văn Hùng"}</pre>
+        </div>
+
+        <div class="mqtt-log-box">
+          <div class="guide-title">Nhật ký gói tin ESP32 / MQTTX gần nhất</div>
+          <ul id="mqttLogList" class="mqtt-log-list">
+            <li class="log-empty">Chưa có gói tin nào. Bấm "Kết nối MQTT" để bắt đầu lắng nghe.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js" crossorigin=""></script>
+  <script src="data/routes.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
